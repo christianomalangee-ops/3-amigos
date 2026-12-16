@@ -1,0 +1,66 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+    function roomExists(roomId) {
+      return exists(/databases/$(database)/documents/rooms/$(roomId));
+    }
+    function isHost(roomId) {
+      return signedIn()
+        && roomExists(roomId)
+        && get(/databases/$(database)/documents/rooms/$(roomId)).data.hostUid == request.auth.uid;
+    }
+    function isMember(roomId) {
+      return signedIn()
+        && exists(/databases/$(database)/documents/rooms/$(roomId)/players/$(request.auth.uid));
+    }
+
+    match /rooms/{roomId} {
+      // Protótipo: utilizadores autenticados podem consultar salas para procurar pelo código.
+      allow read: if signedIn();
+      allow create: if signedIn()
+        && request.resource.data.hostUid == request.auth.uid
+        && request.resource.data.status == "waiting"
+        && request.resource.data.code is string
+        && request.resource.data.code.size() == 6;
+      allow update: if isHost(roomId);
+      allow delete: if isHost(roomId);
+
+      match /players/{playerId} {
+        allow read: if signedIn() && (isHost(roomId) || isMember(roomId));
+        allow create: if signedIn()
+          && playerId == request.auth.uid
+          && request.resource.data.uid == request.auth.uid
+          && request.resource.data.name is string
+          && request.resource.data.name.size() > 0
+          && request.resource.data.name.size() <= 18;
+        allow update: if signedIn() && playerId == request.auth.uid
+          && (
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(["name"])
+            ||
+            (
+              request.resource.data.diff(resource.data).affectedKeys().hasOnly(["score"])
+              && request.resource.data.score == resource.data.score + 10
+              && exists(/databases/$(database)/documents/rooms/$(roomId)/answers/$(request.auth.uid))
+              && get(/databases/$(database)/documents/rooms/$(roomId)/answers/$(request.auth.uid)).data.correct == true
+              && get(/databases/$(database)/documents/rooms/$(roomId)/answers/$(request.auth.uid)).data.questionIndex
+                 == get(/databases/$(database)/documents/rooms/$(roomId)).data.questionIndex
+            )
+          );
+        allow delete: if signedIn() && (playerId == request.auth.uid || isHost(roomId));
+      }
+
+      match /answers/{answerId} {
+        allow read: if isMember(roomId);
+        allow create: if isMember(roomId)
+          && answerId == request.auth.uid
+          && request.resource.data.uid == request.auth.uid
+          && request.resource.data.choice is int
+          && request.resource.data.questionIndex is int;
+        allow update, delete: if false;
+      }
+    }
+  }
+}

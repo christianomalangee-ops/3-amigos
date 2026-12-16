@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="pt">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#07111f">
+  <title>3 AMIGOS™</title>
+  <style>
+    :root{--blue:#168cff;--bg:#070b12;--panel:#111a27;--white:#f5f8ff;--muted:#a8b5c7}
+    *{box-sizing:border-box} body{margin:0;background:var(--bg);color:var(--white);font:16px system-ui,Arial}
+    main{max-width:720px;margin:auto;padding:22px 16px 48px}
+    header{padding:14px 0 24px;border-bottom:1px solid #233247;margin-bottom:22px}
+    h1{margin:0;color:var(--blue);font-size:32px} header p{margin:5px 0;color:var(--muted)}
+    .card{background:var(--panel);border:1px solid #26374d;border-radius:18px;padding:18px;margin:14px 0}
+    h2{font-size:20px;margin:0 0 12px} label{display:block;color:var(--muted);margin:12px 0 6px}
+    input,select,button{width:100%;border-radius:12px;padding:13px;font:inherit}
+    input,select{background:#09111d;border:1px solid #33465f;color:white}
+    button{border:0;background:var(--blue);color:white;font-weight:700;margin-top:12px}
+    button.secondary{background:#26374d} button:disabled{opacity:.45}
+    .row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+    .muted{color:var(--muted)} .hidden{display:none!important}
+    .player{padding:10px;border-bottom:1px solid #26374d;display:flex;justify-content:space-between}
+    .question{font-size:21px;line-height:1.35;margin:12px 0}
+    .option{background:#1b2a3d;text-align:left;margin:7px 0}
+    #status{white-space:pre-wrap;color:#9ecbff}
+    footer{color:var(--muted);font-size:12px;text-align:center;margin-top:28px}
+  </style>
+</head>
+<body>
+<main>
+  <header><h1>3 AMIGOS™</h1><p>Azul elétrico · Preto · Branco</p></header>
+
+  <section id="login" class="card">
+    <h2>Entrar no jogo</h2>
+    <label for="name">O teu nome</label>
+    <input id="name" maxlength="18" placeholder="Ex.: Christiano">
+    <div class="row">
+      <button id="create">Criar sala</button>
+      <button id="showJoin" class="secondary">Entrar com código</button>
+    </div>
+    <div id="joinBox" class="hidden">
+      <label for="roomCode">Código da sala</label>
+      <input id="roomCode" maxlength="6" placeholder="Ex.: A1B2C3" autocapitalize="characters">
+      <button id="join">Entrar na sala</button>
+    </div>
+  </section>
+
+  <section id="lobby" class="card hidden">
+    <h2>Sala <span id="codeLabel"></span></h2>
+    <p class="muted">Partilha este código com os teus amigos.</p>
+    <div class="row">
+      <button id="copyCode" class="secondary">Copiar código</button>
+      <select id="mode"><option value="competition">Competição</option><option value="cooperation">Cooperação</option></select>
+    </div>
+    <h2 style="margin-top:20px">Jogadores</h2>
+    <div id="players"></div>
+    <p class="muted">A sala suporta até 3 jogadores.</p>
+    <button id="start" class="hidden">Começar partida</button>
+  </section>
+
+  <section id="game" class="card hidden">
+    <h2 id="roundTitle">Partida</h2>
+    <p id="question" class="question"></p>
+    <div id="answers"></div>
+    <p id="answerStatus" class="muted"></p>
+    <div id="scores"></div>
+    <button id="next" class="hidden">Próxima pergunta</button>
+  </section>
+
+  <section class="card"><p id="status">A ligar ao jogo…</p></section>
+  <footer>Protótipo inicial. Não introduzas palavras-passe nem dados pessoais.</footer>
+</main>
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js";
+import { getAuth, signInAnonymously, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js";
+import {
+  getFirestore, collection, doc, getDoc, getDocs, addDoc, setDoc, updateDoc,
+  query, where, onSnapshot, serverTimestamp, runTransaction
+} from "https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js";
+
+const firebaseConfig = {
+  apiKey: "AIzaSyAAVY-jUknlfJ_RdFug5E54fFu8pu0JFho",
+  authDomain: "amigos-ead91.firebaseapp.com",
+  projectId: "amigos-ead91",
+  storageBucket: "amigos-ead91.firebasestorage.app",
+  messagingSenderId: "43353466389",
+  appId: "1:43353466389:web:2631636d58b6d4049cd01c",
+  measurementId: "G-3P4X7ZMBCY"
+};
+
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = getFirestore(app);
+
+const $ = id => document.getElementById(id);
+let uid = null, myName = "", roomId = null, roomData = null, isHost = false;
+let unsubRoom = null, unsubPlayers = null, unsubAnswers = null;
+let playersCache = [], answersCache = [];
+const questions = [
+  {q:"Qual é a capital de Moçambique?", a:["Beira","Maputo","Nampula"], correct:1},
+  {q:"Quantos lados tem um triângulo?", a:["Três","Quatro","Cinco"], correct:0},
+  {q:"Qual é o maior planeta do Sistema Solar?", a:["Terra","Marte","Júpiter"], correct:2},
+  {q:"Qual órgão bombeia o sangue?", a:["Pulmão","Coração","Estômago"], correct:1},
+  {q:"Quanto é 8 × 7?", a:["54","56","64"], correct:1}
+];
+const show = (id, yes=true) => $(id).classList.toggle("hidden", !yes);
+const status = msg => $("status").textContent = msg;
+const cleanCode = () => Math.random().toString(36).slice(2,8).toUpperCase();
+
+$("showJoin").onclick = () => show("joinBox", true);
+$("create").onclick = async () => {
+  try {
+    myName = $("name").value.trim();
+    if (!myName) return status("Escreve primeiro o teu nome.");
+    if (!uid) return status("A autenticação ainda está a iniciar. Aguarda alguns segundos.");
+    const code = cleanCode();
+    const ref = await addDoc(collection(db,"rooms"), {
+      code, hostUid:uid, mode:"competition", status:"waiting",
+      questionIndex:0, currentQuestion:null, createdAt:serverTimestamp()
+    });
+    roomId = ref.id; isHost = true;
+    await setDoc(doc(db,"rooms",roomId,"players",uid), {uid, name:myName, score:0, joinedAt:serverTimestamp()});
+    watchRoom();
+    status("Sala criada. Envia o código aos teus amigos.");
+  } catch(e) { status("Não foi possível criar a sala: " + e.message); }
+};
+$("join").onclick = async () => {
+  try {
+    myName = $("name").value.trim();
+    const code = $("roomCode").value.trim().toUpperCase();
+    if (!myName || !code) return status("Escreve o teu nome e o código da sala.");
+    const q = query(collection(db,"rooms"), where("code","==",code), where("status","==","waiting"));
+    const snap = await getDocs(q);
+    if (snap.empty) return status("Sala não encontrada. Confirma o código.");
+    const found = snap.docs[0];
+    const ps = await getDocs(collection(db,"rooms",found.id,"players"));
+    if (ps.size >= 3 && !ps.docs.some(d=>d.id===uid)) return status("Esta sala já tem 3 jogadores.");
+    roomId = found.id; isHost = found.data().hostUid === uid;
+    await setDoc(doc(db,"rooms",roomId,"players",uid), {uid, name:myName, score:0, joinedAt:serverTimestamp()});
+    watchRoom();
+    status("Entraste na sala!");
+  } catch(e) { status("Não foi possível entrar: " + e.message); }
+};
+$("copyCode").onclick = async () => {
+  try { await navigator.clipboard.writeText(roomData.code); status("Código copiado."); }
+  catch { status("Código da sala: " + roomData.code); }
+};
+$("mode").onchange = async e => {
+  if (!isHost || !roomId) return;
+  try { await updateDoc(doc(db,"rooms",roomId), {mode:e.target.value}); }
+  catch(err) { status("Não foi possível alterar o modo: "+err.message); }
+};
+$("start").onclick = async () => {
+  if (!isHost) return;
+  try {
+    await updateDoc(doc(db,"rooms",roomId), {
+      status:"playing", questionIndex:0, currentQuestion:questions[0], mode:$("mode").value
+    });
+  } catch(e) { status("Erro ao começar: "+e.message); }
+};
+$("next").onclick = async () => {
+  if (!isHost || !roomData) return;
+  const nextIndex = roomData.questionIndex + 1;
+  try {
+    if (nextIndex >= questions.length) {
+      await updateDoc(doc(db,"rooms",roomId), {status:"finished", currentQuestion:null});
+    } else {
+      await updateDoc(doc(db,"rooms",roomId), {questionIndex:nextIndex,currentQuestion:questions[nextIndex]});
+    }
+  } catch(e) { status("Erro: "+e.message); }
+};
+
+function watchRoom() {
+  show("login", false); show("lobby", true);
+  if (unsubRoom) unsubRoom();
+  if (unsubPlayers) unsubPlayers();
+  unsubRoom = onSnapshot(doc(db,"rooms",roomId), snap => {
+    if (!snap.exists()) return status("Esta sala já não existe.");
+    roomData = snap.data();
+    $("codeLabel").textContent = roomData.code;
+    $("mode").value = roomData.mode || "competition";
+    $("mode").disabled = !isHost;
+    show("start", isHost && roomData.status==="waiting" && playersCache.length>=2);
+    show("lobby", roomData.status==="waiting");
+    show("game", roomData.status==="playing" || roomData.status==="finished");
+    if (roomData.status==="playing") renderQuestion();
+    if (roomData.status==="finished") {
+      $("question").textContent = "Partida terminada! Boa participação!";
+      $("answers").innerHTML = "";
+      $("answerStatus").textContent = "Vejam a pontuação abaixo.";
+    }
+  }, e => status("Erro ao acompanhar sala: "+e.message));
+  unsubPlayers = onSnapshot(collection(db,"rooms",roomId,"players"), snap => {
+    playersCache = snap.docs.map(d=>d.data());
+    $("players").innerHTML = playersCache.map(p=>`<div class="player"><span>${escapeHtml(p.name)}${p.uid===roomData?.hostUid?" · anfitrião":""}</span><b>${p.score||0} pts</b></div>`).join("");
+    $("scores").innerHTML = "<h2>Pontuação</h2>" + playersCache.map(p=>`<div class="player"><span>${escapeHtml(p.name)}</span><b>${p.score||0} pts</b></div>`).join("");
+    show("start", isHost && roomData?.status==="waiting" && playersCache.length>=2);
+  }, e=>status("Erro nos jogadores: "+e.message));
+  unsubAnswers = onSnapshot(collection(db,"rooms",roomId,"answers"), snap => {
+    answersCache = snap.docs.map(d=>d.data());
+    if (roomData?.status==="playing") {
+      $("answerStatus").textContent = `${answersCache.length} de ${playersCache.length} jogadores responderam.`;
+      show("next", isHost && playersCache.length>0 && answersCache.length>=playersCache.length);
+    }
+  }, e=>status("Erro nas respostas: "+e.message));
+}
+function renderQuestion() {
+  const q = roomData.currentQuestion;
+  if (!q) return;
+  $("roundTitle").textContent = `Pergunta ${roomData.questionIndex+1} de ${questions.length}`;
+  $("question").textContent = q.q;
+  const myAnswer = answersCache.find(a=>a.uid===uid);
+  $("answers").innerHTML = "";
+  if (!myAnswer) q.a.forEach((option,i)=>{
+    const b=document.createElement("button"); b.className="option"; b.textContent=option;
+    b.onclick=()=>submitAnswer(i); $("answers").appendChild(b);
+  });
+  else $("answers").textContent = "Resposta registada. Aguarda pelos outros jogadores.";
+}
+async function submitAnswer(choice) {
+  try {
+    const q = roomData.currentQuestion;
+    const correct = choice===q.correct;
+    await setDoc(doc(db,"rooms",roomId,"answers",uid), {
+      uid, choice, correct, questionIndex:roomData.questionIndex, createdAt:serverTimestamp()
+    });
+    if (correct) {
+      const pRef=doc(db,"rooms",roomId,"players",uid);
+      await runTransaction(db, async tx=>{
+        const s=await tx.get(pRef);
+        if (s.exists()) tx.update(pRef,{score:(s.data().score||0)+10});
+      });
+    }
+    renderQuestion();
+  } catch(e) { status("Não foi possível registar a resposta: "+e.message); }
+}
+function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
+onAuthStateChanged(auth, async user => {
+  if (user) { uid=user.uid; status("Ligação pronta. Escreve o teu nome para começar."); }
+});
+try { await signInAnonymously(auth); }
+catch(e) { status("Ativa o fornecedor de login Anónimo no Firebase Authentication. "+e.message); }
+</script>
+</body>
+</html>

@@ -1,0 +1,27 @@
+3 AMIGOS™ — pacote inicial para Firebase
+
+IMPORTANTE
+- Este é um protótipo de aprendizagem, não uma versão pronta para lançamento público.
+- As regras fornecidas são uma base inicial. Antes de um lançamento público, a validação de respostas e pontuações deve passar para lógica confiável no servidor (por exemplo, Cloud Functions), para impedir manipulação.
+- A pontuação deste protótipo é calculada no telemóvel do jogador; não a uses para prémios ou competições oficiais.
+- Nunca partilhes passwords, chaves privadas ou credenciais. A configuração web Firebase incluída usa a chave pública do app web.
+
+CONTEÚDO
+- index.html: aplicação web inicial.
+- firestore.rules: regras iniciais do Firestore.
+- LEIA-ME.txt: este guia.
+
+CONFIGURAÇÃO
+1. No Firebase Console, confirma que Firestore Database foi criado.
+2. Em Authentication > Sign-in method, confirma que Anónimo está ativado.
+3. Em Firestore Database > Rules, publica o conteúdo de firestore.rules.
+4. Para alojar gratuitamente, podes usar Firebase Hosting, mas a publicação requer uma ferramenta de linha de comandos num computador. No Android, será necessário usar um serviço de alojamento web compatível ou um ambiente de desenvolvimento online.
+5. Abre index.html através de um alojamento HTTPS; não basta abrir o ficheiro localmente no gestor de ficheiros.
+
+LIMITES DESTA VERSÃO
+- O protótipo tem perguntas de demonstração.
+- A sala suporta até três jogadores.
+- O anfitrião controla o início e avanço da partida.
+- O modo cooperação aparece como escolha, mas ainda não tem regras de equipa implementadas.
+- Não há recuperação de conta; o login é anónimo.
+- Regras e código devem ser testados num projeto separado antes de usar com outras pessoas.
